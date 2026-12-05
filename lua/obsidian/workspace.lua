@@ -2,7 +2,6 @@ local Path = require "obsidian.path"
 local util = require "obsidian.util"
 local config = require "obsidian.config"
 local log = require "obsidian.log"
-local api = require "obsidian.api"
 
 ---@class obsidian.workspace.WorkspaceSpec
 ---
@@ -173,8 +172,7 @@ Workspace.set = function(workspace)
   require("obsidian.cache").setup(options.cache)
 
   -- Setup UI add-ons.
-  local has_no_renderer = not (api.get_plugin_info "render-markdown.nvim" or api.get_plugin_info "markview.nvim")
-  if has_no_renderer and (options.ui.enable or options.ui.enabled) then
+  if options.ui.enabled ~= false then
     require("obsidian.ui").setup(workspace, options.ui)
   end
 
@@ -197,7 +195,7 @@ Workspace.set = function(workspace)
   util.fire_callback("post_set_workspace", options.callbacks.post_set_workspace, workspace)
 
   vim.api.nvim_exec_autocmds("User", {
-    pattern = "ObsidianWorkpspaceSet",
+    pattern = "ObsidianWorkspaceSet",
     data = { workspace = workspace },
   })
 end
@@ -245,13 +243,13 @@ Workspace.setup = function(specs)
 
   local current_workspace = Workspace.find(assert(vim.uv.cwd()), workspaces)
 
+  Obsidian.workspaces = workspaces
+
   if current_workspace then
     Workspace.set(current_workspace)
   else
     Workspace.set(workspaces[1])
   end
-
-  Obsidian.workspaces = workspaces
 
   return workspaces
 end

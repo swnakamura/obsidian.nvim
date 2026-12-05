@@ -42,6 +42,7 @@ obsidian.get_client = function()
 end
 
 obsidian.register_command = require("obsidian.commands").register
+obsidian.register_lsp_command = require("obsidian.lsp.commands").register
 
 --- Setup a new Obsidian client. This should only be called once from an Nvim session.
 ---
@@ -84,7 +85,7 @@ obsidian.setup = function(user_opts)
 
   obsidian.Workspace.setup(opts.workspaces)
 
-  local docs_dir = obsidian.api.docs_dir()
+  local docs_dir = require("obsidian.interfaces.help").get_dir()
 
   if docs_dir then
     Obsidian.workspaces[#Obsidian.workspaces + 1] = obsidian.Workspace.new {

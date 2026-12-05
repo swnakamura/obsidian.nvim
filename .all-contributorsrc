@@ -709,6 +709,42 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "joelazar",
+      "name": "Jozsef Lazar",
+      "avatar_url": "https://avatars.githubusercontent.com/u/16268238?v=4",
+      "profile": "http://joelazar.dev",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "barthollomew",
+      "name": "Nathan",
+      "avatar_url": "https://avatars.githubusercontent.com/u/129575317?v=4",
+      "profile": "https://savethefrogs.com/",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "lyn1dev",
+      "name": "lyn1",
+      "avatar_url": "https://avatars.githubusercontent.com/u/78355114?v=4",
+      "profile": "https://github.com/lyn1dev",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "frisitano",
+      "name": "frisitano",
+      "avatar_url": "https://avatars.githubusercontent.com/u/35734660?v=4",
+      "profile": "https://github.com/frisitano",
+      "contributions": [
+        "code"
+      ]
     }
   ]
 }

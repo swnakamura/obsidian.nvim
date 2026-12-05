@@ -5,6 +5,8 @@ local BufferDocument = require "obsidian.document"
 local Document = require "obsidian.parse.document"
 local Pos = require "obsidian.pos"
 local log = require "obsidian.log"
+local fs = require "obsidian.fs"
+local is_note = require("obsidian.filetypes").is_note
 local fs_util = require "obsidian.util.fs"
 local header = require "obsidian.parse.header"
 local string, table = string, table
@@ -38,7 +40,7 @@ local parse_tasks = require "obsidian.parse.line.tasks"
 
 ---@alias obsidian.selection obsidian.api.Selection
 
-M.dir = require("obsidian.fs").dir
+M.dir = fs.dir
 
 --- Get the normalized options for a workspace without changing the active workspace.
 ---@param workspace obsidian.Workspace|?
@@ -52,20 +54,6 @@ M._workspace_opts = function(workspace)
   local overrides = workspace.overrides or {}
   ---@cast overrides obsidian.config
   return config.normalize(overrides, Obsidian._opts)
-end
-
---- TODO: will not work if plugin is managed by nix
----
----@return obsidian.Path|?
-M.docs_dir = function()
-  local info = M.get_plugin_info "obsidian.nvim"
-  if not info then
-    return
-  end
-
-  ---@type obsidian.Path
-  local dir = Path.new(info.path) / "docs"
-  return dir
 end
 
 --- Get the templates folder.
@@ -95,39 +83,8 @@ M.templates_dir = function(workspace)
   return nil
 end
 
---- Check if a path represents a note in the workspace.
----
----@param path string|obsidian.Path
----@param workspace obsidian.Workspace|?
----
----@return boolean
-M.path_is_note = function(path, workspace)
-  path = Path.new(path):resolve()
-  workspace = workspace or Obsidian.workspace
-
-  local in_vault = fs_util.is_subpath(path.filename, tostring(workspace.root))
-  if not in_vault then
-    return false
-  end
-
-  -- Check file extension instead of vim.filetype.match to avoid fast event
-  -- context issues. vim.filetype.match calls getenv() which is not allowed in
-  -- completion context.
-  local extension = tostring(path):match "%.([^%.]+)$"
-  if not vim.list_contains({ "md", "markdown", "qmd", "base" }, extension) then
-    return false
-  end
-
-  -- Ignore markdown files in the templates directory.
-  local templates_dir = M.templates_dir(workspace)
-  if templates_dir ~= nil then
-    if templates_dir:is_parent_of(path) then
-      return false
-    end
-  end
-
-  return true
-end
+---@deprecated use `require("obsidian.filetypes").is_note` instead.
+M.path_is_note = is_note
 
 ---@param path string
 ---@param style obsidian.link.LinkFormat?
@@ -224,7 +181,7 @@ M.current_note = function(bufnr, opts)
   local Note = require "obsidian.note"
   local path = vim.api.nvim_buf_get_name(bufnr)
   local workspace = M.find_workspace(path)
-  if not workspace or not M.path_is_note(path, workspace) then
+  if not workspace or not is_note(path, workspace) then
     return nil
   end
 
@@ -563,7 +520,7 @@ M.create_new_note = function(location, callback, opts)
           local was_loaded = existing_bufnr ~= -1 and vim.api.nvim_buf_is_loaded(existing_bufnr)
           state = {
             bufnr = was_loaded and existing_bufnr or nil,
-            lines = not was_loaded and vim.fn.readfile(filename) or nil,
+            lines = not was_loaded and assert(fs.read_lines(filename)) or nil,
             changed = false,
           }
           buffers[filename] = state
@@ -597,7 +554,7 @@ M.create_new_note = function(location, callback, opts)
     -- frontmatter or other generated content.
     for filename, state in pairs(buffers) do
       if state.changed and not state.bufnr then
-        vim.fn.writefile(state.lines, filename)
+        fs.write_file(filename, table.concat(state.lines, "\n") .. "\n")
       end
     end
   end
@@ -718,10 +675,6 @@ M.get_visual_selection = function(opts)
     -- if we are in visual mode use the live position
     _, csrow, cscol, _ = unpack(vim.fn.getpos ".")
     _, cerow, cecol, _ = unpack(vim.fn.getpos "v")
-    if mode == "V" then
-      -- visual line doesn't provide columns
-      cscol, cecol = 0, 999
-    end
     -- exit visual mode
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "n", true)
   else
@@ -747,11 +700,26 @@ M.get_visual_selection = function(opts)
   -- When the whole line is selected via visual line mode ("V"), cscol / cecol will be equal to "v:maxcol"
   -- for some odd reason. So change that to what they should be here. See ':h getpos' for more info.
   local maxcol = vim.api.nvim_get_vvar "maxcol"
-  if cscol == maxcol then
-    cscol = vim.fn.strlen(lines[1] or "")
-  end
-  if cecol == maxcol then
+  if mode == "V" then
+    -- visual line doesn't provide columns
+    cscol = 1
     cecol = vim.fn.strlen(lines[#lines] or "")
+    if cecol < 1 then
+      cecol = 1
+    end
+  else
+    if cscol == maxcol then
+      cscol = vim.fn.strlen(lines[1] or "")
+      if cscol < 1 then
+        cscol = 1
+      end
+    end
+    if cecol == maxcol then
+      cecol = vim.fn.strlen(lines[#lines] or "")
+      if cecol < 1 then
+        cecol = 1
+      end
+    end
   end
 
   -- Use nvim_buf_get_text which properly handles UTF-8 byte positions.
@@ -763,7 +731,7 @@ M.get_visual_selection = function(opts)
   local line = vim.api.nvim_buf_get_lines(bufnr, cerow - 1, cerow, false)[1]
 
   local end_col_for_extraction = cecol
-  if line and cecol <= #line then
+  if line and cecol >= 1 and cecol <= #line then
     end_col_for_extraction = cecol + vim.str_utf_end(line, cecol) + 1
   end
 
@@ -828,42 +796,6 @@ M.get_open_strategy = function(opt)
   end
 end
 
-----------------------------
---- Integration helpers ----
-----------------------------
-
---- Get the path to where a plugin is installed.
----
----@param name string
----@return string|?
-local get_src_root = function(name)
-  for _, path in ipairs(vim.api.nvim_list_runtime_paths()) do
-    if vim.endswith(path, name) then
-      return path
-    end
-  end
-end
-
---- Get info about a plugin.
----
----@param name string
----
----@return { commit: string|?, path: string }|?
-M.get_plugin_info = function(name)
-  local src_root = get_src_root(name)
-  if not src_root then
-    return
-  end
-  local out = { path = src_root }
-  local obj = vim.system({ "git", "rev-parse", "HEAD" }, { cwd = src_root }):wait(1000)
-  if obj.code == 0 then
-    out.commit = vim.trim(obj.stdout or "")
-  else
-    out.commit = "unknown"
-  end
-  return out
-end
-
 ------------------
 --- UI helpers ---
 ------------------
@@ -910,46 +842,6 @@ M.confirm = function(prompt, choices)
     return nil
   end
   return user_choice
-end
-
----@enum obsidian.api.OSType
-M.OSType = {
-  Linux = "Linux",
-  Wsl = "Wsl",
-  Windows = "Windows",
-  Darwin = "Darwin",
-  FreeBSD = "FreeBSD",
-}
-
----@type obsidian.api.OSType?
-M._current_os = nil
-
----Get the running operating system.
----Reference https://vi.stackexchange.com/a/2577/33116
----@return obsidian.api.OSType
-M.get_os = function()
-  if M._current_os ~= nil then
-    ---@diagnostic disable-next-line: return-type-mismatch
-    return M._current_os
-  end
-
-  ---@type obsidian.api.OSType
-  local this_os
-  if vim.fn.has "win32" == 1 then
-    this_os = M.OSType.Windows
-  else
-    local sysname = vim.uv.os_uname().sysname
-    local release = vim.uv.os_uname().release:lower()
-    if sysname:lower() == "linux" and string.find(release, "microsoft") then
-      this_os = M.OSType.Wsl
-    else
-      ---@cast sysname obsidian.api.OSType
-      this_os = sysname
-    end
-  end
-
-  M._current_os = this_os
-  return this_os
 end
 
 --- Get the icon associated with a path.

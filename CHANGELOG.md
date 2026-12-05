@@ -13,16 +13,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shared note APIs for whole-body and descendant-section insertion, explicit spacing modes, case-insensitive heading selection, exact-path creation, and noninteractive filename validation. URI actions reuse these APIs rather than maintaining a separate editing implementation.
 - JXL/JPEG XL Support.
 - `resolvers.note_preview` for customizing the preview/documentation lines of LSP completion items, resolved lazily per item via `completionItem/resolve`; the default rendering shows a `**title:**` line (frontmatter `title` or first H1) (#966).
+- Opt-in [Org-style outline folding](docs/Folding.md#org-style-fold-cycling) for Markdown headings and YAML frontmatter, with local subtree cycling and whole-note Overview, Contents, and Show all views.
 
 ### Fixed
 
+- Use the active workspace for both daily note paths and settings after `:Obsidian workspace`.
+- Avoid argument-limit and stack-overflow failures when searching properties across large vaults with caching disabled.
+
+- Display attachment filenames rather than size suffixes for wiki image embeds such as `![[image.jpg|100]]`.
+- Substitute multiple unknown template variables on one line independently and allow escaped literal braces (`\{{` and `\}}`).
+- Preserve the first line and full line length in linewise visual mode (`V`) selections such as `extract_note` and handle empty lines safely.
 - Write note content without Windows text-mode newline conversion, preventing stray carriage returns in open buffers after saving.
+- Propagate file write and buffered-close failures so failed note saves keep source buffers modified and atomic writes do not replace destinations.
 - Preserve percent-encoded query values when following URI links instead of decoding query delimiters before dispatch.
 - LSP rename (`vim.lsp.buf.rename()`) renames block ids, headings (ATX and setext, with the links naming them), footnotes, tags (inline and in the frontmatter, with their subtags; renaming onto an existing tag merges them) and attachments (the file and every reference) under the cursor.
+- Escape the alias pipe (`[[Note\|alias]]`) when a link is inserted into a table row, so the link no longer splits the cell.
 - telescope.nvim file selection actions for Obsidian entries.
+- Resolve lazy-loaded and non-standard-path picker plugins by falling back to `require()` when the plugin directory is not yet on `runtimepath`.
+- Detect loadable pickers in `:checkhealth obsidian` by requiring their modules; this may trigger lazy loading.
+- Preserve Unicode and punctuation in YAML frontmatter keys when saving notes (#1051).
+- Fix picker previews for binary attachments containing NUL bytes.
+- Typo in `WorkspaceSet` auto evant name.
 
 ### Changed
 
+- Note detection uses lowercase `.md`, `.markdown`, `.qmd`, and `.base`; attachment extensions remain case-insensitive. `api.path_is_note` remains an alias for `require("obsidian.filetypes").is_note`.
+- Obsidian's UI no longer automatically disables itself when `render-markdown.nvim` or `markview.nvim` is detected. Set `ui.enabled = false` when using another renderer; `ui.enable` remains supported for compatibility.
+- Skip missing-link lookup when Quick Switch only shows existing files.
+- LSP command dispatch exposes only commands used by built-in code actions, completion, and inlay hints, plus registered custom handlers. Lua actions remain callable directly from Lua.
 - LSP rename on plain text and other elements no longer renames the current note; `prepareRename` answers "Nothing to rename". Use `:Obsidian rename` to rename the note of the current buffer.
 - `:Obsidian rename [NEWNAME]` renames the note of the current buffer directly, wherever the cursor is, instead of going through LSP.
 

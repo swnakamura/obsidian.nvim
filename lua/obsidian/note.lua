@@ -17,8 +17,10 @@ local compat = require "obsidian.compat"
 local uri = require "obsidian.uri"
 local header_parser = require "obsidian.parse.header"
 local block_ids = require "obsidian.parse.block_id"
+local fs = require "obsidian.fs"
 local text_insertion = require "obsidian.util.text_insertion"
 local api = require "obsidian.api"
+local is_note = require("obsidian.filetypes").is_note
 local Frontmatter = require "obsidian.frontmatter"
 local search = require "obsidian.search"
 local ignore = require "obsidian.ignore"
@@ -229,15 +231,8 @@ local Note = {}
 ---@field offset_encoding? "utf-8"|"utf-16"|"utf-32" Offset encoding used when applying edits directly. Defaults to `"utf-8"`.
 
 local load_contents = function(note)
-  local contents = {}
-  local path = tostring(rawget(note, "path"))
-  if not path or not vim.uv.fs_stat(path) then
-    return {}
-  end
-  for line in io.lines(path) do
-    table.insert(contents, line)
-  end
-  return contents
+  local path = rawget(note, "path")
+  return path and fs.read_lines(path) or {}
 end
 
 local function coerce(v)
@@ -579,7 +574,7 @@ Note._resolve_id_path = function(opts, prompt_invalid_filename)
       local bufpath = bufname ~= "" and Path.new(bufname):resolve() or nil
       local cwd = Path.new(vim.fn.getcwd(0, 0)):resolve()
 
-      if bufpath ~= nil and api.path_is_note(bufpath, workspace) then
+      if bufpath ~= nil and is_note(bufpath, workspace) then
         if not is_in_daily_notes(bufpath) then
           base_dir = assert(bufpath:parent())
         end
@@ -984,9 +979,10 @@ end
 ---@return obsidian.Note
 Note.from_file = function(path, opts)
   path = tostring(Path.new(path):resolve { strict = true })
-  local file = assert(io.open(path, "r"), "failed to open file")
-  local note = Note.from_lines(file:lines(), path, opts)
-  file:close()
+  local max_lines = opts and opts.max_lines or DEFAULT_MAX_LINES
+  -- Match from_lines(), which checks the limit after consuming a line.
+  local lines = assert(fs.read_lines(path, math.max(1, max_lines + 1)))
+  local note = Note.from_lines(lines, path, opts)
   return note
 end
 
@@ -1403,21 +1399,9 @@ Note.save = function(self, opts)
     source_lines = vim.api.nvim_buf_get_lines(source_bufnr, 0, -1, false)
     has_trailing_newline = vim.bo[source_bufnr].endofline
   elseif self.path:is_file() then
-    -- Check if the file ends with a newline.
-    local file = io.open(tostring(self.path), "rb")
-    if file then
-      local size = file:seek "end"
-      if size and size > 0 then
-        file:seek("end", -1)
-        local last_char = file:read(1)
-        has_trailing_newline = (last_char == "\n")
-      end
-      file:close()
-    end
-
-    for line in io.lines(tostring(self.path)) do
-      source_lines[#source_lines + 1] = line:gsub("\r$", "")
-    end
+    local lines, err, endofline = fs.read_lines(self.path)
+    source_lines = assert(lines, err)
+    has_trailing_newline = #source_lines == 0 or endofline == true
   end
 
   if source_bufnr or self.path:is_file() then
@@ -1472,7 +1456,7 @@ Note.save = function(self, opts)
   if has_trailing_newline then
     file_content = file_content .. "\n"
   end
-  util.write_file(tostring(save_path), file_content)
+  fs.write_file(tostring(save_path), file_content)
 
   if source_bufnr then
     local current_lines = vim.api.nvim_buf_get_lines(source_bufnr, 0, -1, false)

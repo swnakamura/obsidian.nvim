@@ -6,6 +6,7 @@ local block_id = require "obsidian.parse.block_id"
 local log = require "obsidian.log"
 local async = require "obsidian.async"
 local fs = require "obsidian.fs"
+local filetypes = require "obsidian.filetypes"
 local gitignore = require("obsidian.lib.glob").gitignore
 local api = require "obsidian.api"
 local tags = require "obsidian.tag"
@@ -166,7 +167,6 @@ M.find_async = function(dir, term, opts, on_match, on_exit)
 
   local query = term and string.lower(term) or nil
   local exclude = opts.exclude and gitignore(opts.exclude, { ignoreCase = true }) or nil
-  local markdown_extensions = { [".md"] = true, [".qmd"] = true, [".base"] = true }
 
   local cancelled = false
   local cancel_backend
@@ -195,8 +195,7 @@ M.find_async = function(dir, term, opts, on_match, on_exit)
         return exclude:check(relative_path)
       end,
       predicate = function(path)
-        local extension = "." .. vim.fn.fnamemodify(path, ":e"):lower()
-        if not opts.include_non_markdown and not markdown_extensions[extension] then
+        if not opts.include_non_markdown and filetypes.kind(path) ~= "note" then
           return false
         end
         return not query or string.find(string.lower(vim.fs.basename(path)), query, 1, true) ~= nil
@@ -378,7 +377,7 @@ M.find_notes = function(term, opts)
   opts = opts or {}
   opts.timeout = opts.timeout or 1000
   local result = async.block_on(function(cb)
-    M.find_notes_async(term, cb, { search = opts.search, notes = opts.notes })
+    M.find_notes_async(term, cb, { search = opts.search, notes = opts.notes, dir = opts.dir })
   end, opts.timeout)
   ---@cast result obsidian.Note[]?
   return result or {}
@@ -481,7 +480,7 @@ M.resolve_note_async = function(query, callback, opts)
 
   -- Query might be a path.
   local fname = query
-  if not vim.endswith(fname, ".md") and not vim.endswith(fname, ".qmd") and not vim.endswith(fname, ".base") then
+  if filetypes.kind(fname) ~= "note" then
     fname = fname .. ".md"
   end
 
@@ -601,10 +600,8 @@ M.find_links = function(note)
   local matches = {}
   ---@type table<string, boolean>
   local found = {}
-  local lines = {}
-  for line in io.lines(tostring(note.path)) do
-    lines[#lines + 1] = line:gsub("\r$", "")
-  end
+  local path = assert(note.path, "note has no path")
+  local lines = assert(fs.read_lines(path))
   local document = Document.parse(lines)
 
   local parse_refs = require "obsidian.parse.refs"
@@ -782,9 +779,9 @@ M.find_backlinks_async = function(note, callback, opts)
     local path_key = tostring(path)
     local document = documents[path_key]
     if document == nil then
-      local lines = {}
-      for source_line in io.lines(path_key) do
-        lines[#lines + 1] = source_line:gsub("\r$", "")
+      local lines = fs.read_lines(path_key)
+      if not lines then
+        return
       end
       document = Document.parse(lines)
       documents[path_key] = document
@@ -896,12 +893,11 @@ local function scan_note_for_mentions(path, symbols, results)
   local link_suggestion = require "obsidian.note.link_suggestion"
 
   -- Fast pre-filter: check if any symbol text appears in the raw file before a full parse.
-  local raw_file = io.open(path, "r")
-  if not raw_file then
+  local raw_content = fs.read_file(path)
+  if not raw_content then
     return
   end
-  local raw_content = raw_file:read("*a"):lower()
-  raw_file:close()
+  raw_content = raw_content:lower()
 
   local has_candidate = false
   for _, sym in ipairs(symbols) do
